@@ -20,6 +20,8 @@ from homeassistant.core import callback
 from homeassistant.helpers.selector import (
     BooleanSelector,
     ColorRGBSelector,
+    CountrySelector,
+    CountrySelectorConfig,
     IconSelector,
     LocationSelector,
     NumberSelector,
@@ -89,35 +91,70 @@ _SOURCE_METADATA_FILE = Path(__file__).parent / "source_metadata.json"
 _SOURCES: dict[str, list[Any]] = {}
 _SOURCE_METADATA: dict[str, dict[str, Any]] = {}
 
-# Country code → display name (shared with update_docu_links.py)
+# Country code → display name (shared automatically updated by update_docu_links.py)
+# -- Begin of COUNTRY_CODE_MAP section --
 _COUNTRY_CODE_MAP: dict[str, str] = {
-    "au": "Australia",
     "at": "Austria",
+    "au": "Australia",
     "be": "Belgium",
     "ca": "Canada",
+    "ch": "Switzerland",
     "cz": "Czech Republic",
     "de": "Germany",
     "dk": "Denmark",
-    "hamburg": "Germany",
+    "fi": "Finland",
+    "fr": "France",
+    "hr": "Croatia",
     "hu": "Hungary",
     "ie": "Ireland",
+    "is": "Iceland",
     "it": "Italy",
+    "jp": "Japan",
+    "li": "Liechtenstein",
     "lt": "Lithuania",
     "lu": "Luxembourg",
     "mt": "Malta",
     "nl": "Netherlands",
-    "nz": "New Zealand",
     "no": "Norway",
+    "nz": "New Zealand",
     "pl": "Poland",
+    "pt": "Portugal",
     "se": "Sweden",
-    "sk": "Slovakia",
     "si": "Slovenia",
-    "ch": "Switzerland",
-    "us": "United States of America",
+    "sk": "Slovakia",
     "uk": "United Kingdom",
-    "fr": "France",
-    "fi": "Finland",
+    "us": "United States of America",
+    "uy": "Uruguay",
+    "za": "South Africa",
 }
+# -- End of COUNTRY_CODE_MAP section --
+
+_REVERSE_COUNTRY_CODE_MAP: dict[str, str] = {
+    v.lower(): k for k, v in _COUNTRY_CODE_MAP.items()
+}
+
+
+def _source_country_to_ha_code(country: str) -> str:
+    code = _REVERSE_COUNTRY_CODE_MAP.get(country.lower())
+    if not code:
+        raise ValueError(
+            f"Unknown country name: {country}"
+        )  # should not happen in production
+    code = code.upper()
+    if code == "UK":
+        return "GB"
+    return code
+
+
+def _ha_country_code_to_source_country(code: str) -> str:
+    if code.upper() == "GB":
+        code = "UK"
+    country = _COUNTRY_CODE_MAP.get(code.lower())
+    if not country:
+        raise ValueError(
+            f"Unknown country code: {code}"
+        )  # should not happen in production
+    return country
 
 
 def _load_sources() -> dict[str, list[Any]]:
@@ -759,24 +796,69 @@ class WasteCollectionConfigFlow(ConfigFlow, domain=DOMAIN):  # type: ignore[call
     ) -> ConfigFlowResult:
         await self._async_setup_sources()
 
-        if info is not None:
-            self._country = info[CONF_COUNTRY_NAME]
+        menu_options = [
+            "country",
+            "ics",
+            "static",
+        ]
+
+        return self.async_show_menu(
+            step_id="user",
+            menu_options=menu_options,
+        )
+
+    async def async_step_ics(
+        self, info: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Handle the ICS source selection."""
+        self._country = "Generic"
+        print(_source_options(self._sources[self._country]))
+        source = _source_options(self._sources[self._country])["ics"]
+        self._source = source["module"]
+        self._title = source["title"]
+        self._id = source["id"]
+        self._extra_info_default_params = source["default_params"]
+        return await self.async_step_args()
+
+    async def async_step_static(
+        self, info: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Handle the Static source selection."""
+        self._country = "Generic"
+        source = _source_options(self._sources[self._country])["static"]
+        self._source = source["module"]
+        self._title = source["title"]
+        self._id = source["id"]
+        self._extra_info_default_params = source["default_params"]
+        return await self.async_step_args()
+
+    # Step 1a: User selects country
+    async def async_step_country(
+        self, info: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+
+        if info is not None and (country := info.get(CONF_COUNTRY_NAME)):
+            self._country = _ha_country_code_to_source_country(country)
             return await self.async_step_source()
+
+        countries = [
+            _source_country_to_ha_code(c)
+            for c in self._sources.keys()
+            if c != "Generic"
+        ]
+        if self.hass.config.country and self.hass.config.country in countries:
+            default_country = self.hass.config.country
+        else:
+            default_country = countries[0]
 
         SCHEMA = vol.Schema(
             {
-                vol.Required(CONF_COUNTRY_NAME): SelectSelector(
-                    SelectSelectorConfig(
-                        options=[""]
-                        + (["Generic"] if "Generic" in self._sources else [])
-                        + sorted(k for k in self._sources if k != "Generic"),
-                        mode=SelectSelectorMode.DROPDOWN,
-                        sort=False,
-                    )
-                )
+                vol.Required(
+                    CONF_COUNTRY_NAME, default=default_country
+                ): CountrySelector(CountrySelectorConfig(countries=countries)),
             }
         )
-        return self.async_show_form(step_id="user", data_schema=SCHEMA)
+        return self.async_show_form(step_id="country", data_schema=SCHEMA)
 
     # Step 2: User selects source
     async def async_step_source(

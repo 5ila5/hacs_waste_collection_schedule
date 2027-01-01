@@ -328,15 +328,20 @@ class SourceInfo:
 
 
 class Section:
-    def __init__(self, section):
+    def __init__(self, section, python=False):
         self._section = section
+        self._python = python
 
     @property
     def start(self):
+        if self._python:
+            return f"# -- Begin of {self._section} section --"
         return f"<!--Begin of {self._section} section-->"
 
     @property
     def end(self):
+        if self._python:
+            return f"# -- End of {self._section} section --"
         return f"<!--End of {self._section} section-->"
 
 
@@ -384,8 +389,20 @@ def update_edpevent_se(modules: dict[str, ModuleType]):
     _patch_file(DOC_SOURCE_DIR / "edpevent_se.md", "service", str)
 
 
+def update_config_flow_country_codes():
+    countries = {e["code"]: e["name"] for e in COUNTRYCODES}
+    INDENT = " " * 4
+    output = "_COUNTRY_CODE_MAP: dict[str, str] = {\n"
+    for code, name in sorted(countries.items()):
+        output += f'{INDENT}"{code}": "{name}",\n'
+    output += "}\n"
+    _patch_file(PACKAGE_DIR / "config_flow.py", "COUNTRY_CODE_MAP", output, python=True)
+
+
 def main() -> None:
     sources: list[SourceInfo] = []
+
+    update_config_flow_country_codes()
 
     sources += browse_sources()
     # The ICS YAML providers' listings now come from ics.REGIONS, folded into
@@ -1183,12 +1200,12 @@ def update_citiesapps_com(modules: dict[str, ModuleType]):
     _patch_file(DOC_SOURCE_DIR / "citiesapps_com.md", "service", str)
 
 
-def _patch_file(filename, section_id, str):
+def _patch_file(filename, section_id, str, python=False):
     # read entire file
     with open(filename, encoding="utf-8") as f:
         md = f.read()
 
-    section = Section(section_id)
+    section = Section(section_id, python=python)
 
     # find beginning and end of country section
     start_pos = md.index(section.start) + len(section.start) + 1
@@ -1237,10 +1254,6 @@ COUNTRYCODES = [
     {
         "code": "dk",
         "name": "Denmark",
-    },
-    {
-        "code": "hamburg",
-        "name": "Germany",
     },
     {
         "code": "hu",
